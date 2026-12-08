@@ -1,0 +1,48 @@
+name: Recover Godot project
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Recover
+        run: |
+          IN="$RUNNER_TEMP/input"
+          T="$RUNNER_TEMP/gdre"
+          gh release download $TAG --pattern '*' --dir "$IN"
+          for z in "$IN"/*.zip; do
+            if [ -f "$z" ]; then unzip -o "$z" -d "$IN"; fi
+          done
+          gh release download -R GDRETools/gdsdecomp --pattern '*linux*.zip' --dir "$T"
+          unzip -o "$T/*.zip" -d "$T"
+          TOOL=$(find "$T" -type f -name 'gdre_tools*' ! -name '*.zip' ! -name '*.pck' | head -n 1)
+          chmod +x "$TOOL"
+          GAME=$(find "$IN" -type f -iname '*.pck' | head -n 1)
+          if [ -z "$GAME" ]; then
+            GAME=$(find "$IN" -type f -iname '*.exe' | head -n 1)
+          fi
+          "$TOOL" --headless --recover="$GAME" --output="$PWD/project"
+          test -f project/project.godot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovered-project
+          path: project
+          include-hidden-files: true
+      - name: Commit
+        run: |
+          find project -type f -size +95M -print -delete
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add -f project
+          git commit -m "Recovered project"
+          git push
